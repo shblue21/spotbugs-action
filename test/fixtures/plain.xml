@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BugCollection version="4.10.5" sequence="0">
+  <Project><SrcDir>src/main/java</SrcDir></Project>
+  <BugInstance type="NP_ALWAYS_NULL" priority="1" category="CORRECTNESS">
+    <Class classname="p.A"/>
+    <SourceLine classname="p.A" start="3" end="3" sourcepath="p/A.java" sourcefile="A.java"/>
+  </BugInstance>
+  <BugInstance type="DMI_COLLECTION_OF_URLS" priority="1" category="PERFORMANCE">
+    <Class classname="p.B"/>
+    <Method classname="p.B" name="find">
+      <SourceLine classname="p.B" start="1" end="3" sourcepath="p/B.java" sourcefile="B.java"/>
+    </Method>
+  </BugInstance>
+  <FindBugsSummary total_bugs="2" priority_1="2"/>
+</BugCollection>

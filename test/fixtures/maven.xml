@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='ISO-8859-1'?>
+<BugCollection version="4.8.6" threshold="low" effort="default">
+  <file classname="example.ByteReader">
+    <BugInstance type="INT_BAD_COMPARISON_WITH_SIGNED_BYTE" priority="Low" category="CORRECTNESS" lineNumber="14"/>
+  </file>
+  <Error/>
+</BugCollection>

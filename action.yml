@@ -1,0 +1,41 @@
+name: SpotBugs report
+description: Publish SpotBugs XML reports in the job summary and annotate source lines
+inputs:
+  path:
+    description: XML report paths or glob patterns, one per line
+    required: true
+  name:
+    description: Optional Check name
+    default: spotbugs
+  title:
+    description: Report heading
+    default: SpotBugs
+  checks:
+    description: Create a separate check run for GITHUB_SHA (requires write access to checks)
+    default: 'false'
+  token:
+    description: Token used only with checks enabled
+    default: ${{ github.token }}
+  fail-on:
+    description: Minimum priority that fails the step (high, normal, low, all or none)
+    default: 'none'
+outputs:
+  total:
+    description: Total findings
+  high:
+    description: Priority 1
+  normal:
+    description: Priority 2
+  low:
+    description: Priority 3
+  located:
+    description: Findings with a source file and usable line
+  unlocated:
+    description: Findings without a usable location
+  analysis-errors:
+    description: Reported analysis errors
+  missing-classes:
+    description: Missing class count summed over reports
+runs:
+  using: node24
+  main: dist/index.mjs

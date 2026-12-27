@@ -1,0 +1,36 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Verify the committed bundle
+        run: |
+          git ls-files --error-unmatch dist/index.mjs
+          git diff --exit-code -- dist/
+      - name: Run the local action without Checks access
+        id: report
+        uses: ./
+        with:
+          path: test/fixtures/plain.xml
+      - name: Verify action outputs
+        env:
+          TOTAL: ${{ steps.report.outputs.total }}
+          HIGH: ${{ steps.report.outputs.high }}
+        run: |
+          test "$TOTAL" = 2
+          test "$HIGH" = 2

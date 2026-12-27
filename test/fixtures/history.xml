@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<BugCollection version="4.10.5" sequence="1">
+  <BugInstance type="NP_ALWAYS_NULL" priority="1" last="0" removedByChange="true">
+    <Class classname="p.A"/>
+    <SourceLine classname="p.A" start="5" end="5" sourcepath="p/A.java" role="SOURCE_LINE_DEREF"/>
+  </BugInstance>
+  <BugInstance type="NP_LOAD_OF_KNOWN_NULL_VALUE" priority="3" last="0" removedByChange="true"/>
+  <FindBugsSummary total_classes="1" total_bugs="0"/>
+</BugCollection>
