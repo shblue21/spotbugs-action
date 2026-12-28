@@ -1,3 +1,4 @@
+import { matchingFiles } from "./verification.js";
 import type { Finding, Report } from "./report.js";
 import * as core from "@actions/core";
 import { context, getOctokit } from "@actions/github";
@@ -129,7 +130,35 @@ export function summarize(reports: Report[], title: string, limit: number) {
 }
 
 type Result = ReturnType<typeof summarize>;
-async function publishCheck(result: Result, title: string) {
+
+// Keep the full report and failure threshold even when a line cannot be published.
+async function forCommit(result: Result, sha: string): Promise<Result> {
+  if (!sha || !result.annotations.length) return result;
+  let annotations: Result["annotations"] = [];
+  let reason: string;
+  try {
+    const paths = new Set(result.annotations.map((a) => a.path));
+    const verified = await matchingFiles(sha, paths, core.getInput("token"));
+    annotations = result.annotations.filter((a) => verified.files.has(a.path));
+    reason =
+      verified.reason ??
+      "The files differ from the target commit or are untracked.";
+  } catch {
+    reason = "Git could not verify the checked-out files.";
+  }
+  const skipped = result.annotations.length - annotations.length;
+  if (!skipped) return result;
+  const note = `Skipped ${quantity(skipped, "annotation")}. ${reason} The summary uses the analyzed checkout.`;
+  core.notice(note);
+  return {
+    ...result,
+    annotations,
+    overview: result.overview + "\n\n" + note,
+    summary: result.summary + "\n" + note + "\n",
+  };
+}
+
+async function publishCheck(result: Result, title: string, sha: string) {
   const { annotations, outputs, failed } = result;
   const api = getOctokit(core.getInput("token", { required: true })).rest
     .checks;
@@ -137,7 +166,7 @@ async function publishCheck(result: Result, title: string) {
   const { data } = await api.create({
     ...repo,
     name: core.getInput("name") || "spotbugs",
-    head_sha: context.sha,
+    head_sha: sha,
     status: "in_progress",
   });
   const run = { ...repo, check_run_id: data.id };
@@ -172,14 +201,16 @@ async function publishCheck(result: Result, title: string) {
   }
 }
 
-export async function publish(result: Result, title: string) {
+export async function publish(report: Result, title: string) {
+  const sha = context.payload.pull_request?.head?.sha ?? context.sha;
+  const result = await forCommit(report, sha);
   const { outputs, summary, annotations, failed } = result;
   for (const [k, v] of Object.entries(outputs)) core.setOutput(k, v);
   if (process.env.GITHUB_STEP_SUMMARY)
     await core.summary.addRaw(summary).write();
   core.info(JSON.stringify(outputs));
   if (core.getBooleanInput("checks")) {
-    await publishCheck(result, title);
+    await publishCheck(result, title, sha);
   } else {
     for (const a of annotations)
       core.warning(a.message, {

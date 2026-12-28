@@ -20474,6 +20474,9 @@ function error(message, properties = {}) {
 function warning(message, properties = {}) {
   issueCommand("warning", toCommandProperties(properties), message instanceof Error ? message.toString() : message);
 }
+function notice(message, properties = {}) {
+  issueCommand("notice", toCommandProperties(properties), message instanceof Error ? message.toString() : message);
+}
 function info(message) {
   process.stdout.write(message + os4.EOL);
 }
@@ -27694,6 +27697,9 @@ function readReport(root, file) {
   };
 }
 
+// src/verification.ts
+import { execFileSync } from "node:child_process";
+
 // node_modules/@actions/github/lib/context.js
 import { readFileSync as readFileSync3, existsSync as existsSync2 } from "fs";
 import { EOL as EOL5 } from "os";
@@ -31885,6 +31891,91 @@ function getOctokit(token, options, ...additionalPlugins) {
   return new GitHubWithPlugins(getOctokitOptions(token, options));
 }
 
+// src/verification.ts
+var MAX_PATH_BYTES = 12e3;
+var FETCH_HINT = "For a PR merge checkout, try `fetch-depth: 2`.";
+function git(...args) {
+  return execFileSync("git", ["--literal-pathspecs", ...args], {
+    cwd: process.env.GITHUB_WORKSPACE,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, GIT_NO_LAZY_FETCH: "1" }
+  });
+}
+function* batches(paths) {
+  let batch = [];
+  let bytes = 0;
+  for (const file of paths) {
+    const size = Buffer.byteLength(file) + 1;
+    if (batch.length && bytes + size > MAX_PATH_BYTES) {
+      yield batch;
+      batch = [];
+      bytes = 0;
+    }
+    batch.push(file);
+    bytes += size;
+  }
+  if (batch.length) yield batch;
+}
+async function excludeChangedFiles(head, checkout, token, paths) {
+  const signal = AbortSignal.timeout(1e4);
+  try {
+    const { data } = await getOctokit(
+      token
+    ).rest.repos.compareCommitsWithBasehead({
+      ...context2.repo,
+      basehead: head + "..." + checkout,
+      per_page: 1,
+      request: { signal }
+    });
+    if (data.merge_base_commit?.sha !== head)
+      return "Could not verify the PR head as an ancestor of the checkout. Check the revision used for analysis.";
+    if (!Array.isArray(data.files)) return "GitHub returned no file list.";
+    if (data.files.length >= 300)
+      return `The comparison reached GitHub's 300-file limit. ${FETCH_HINT}`;
+    for (const file of data.files) {
+      paths.delete(file.filename);
+      if (file.previous_filename) paths.delete(file.previous_filename);
+    }
+  } catch (error2) {
+    if (signal.aborted)
+      return "The GitHub comparison timed out after 10 seconds.";
+    const status = error2.status;
+    return status ? `GitHub comparison failed (HTTP ${status}).` : "GitHub comparison failed.";
+  }
+}
+async function matchingFiles(sha, paths, token) {
+  const files = /* @__PURE__ */ new Set();
+  let revision = sha;
+  try {
+    git("cat-file", "-e", sha + "^{commit}");
+  } catch {
+    const unavailable = "The target commit is unavailable locally.";
+    if (context2.eventName !== "pull_request")
+      return { files, reason: unavailable };
+    if (!token) return { files, reason: `${unavailable} ${FETCH_HINT}` };
+    revision = git("rev-parse", "--verify", "HEAD").trim();
+    const reason = await excludeChangedFiles(sha, revision, token, paths);
+    if (reason) return { files, reason };
+  }
+  for (const batch of batches(paths)) {
+    for (const file of git("ls-files", "-z", "--", ...batch).split("\0"))
+      if (file) files.add(file);
+    for (const file of git(
+      "diff",
+      "--name-only",
+      "--no-renames",
+      "--no-ext-diff",
+      "-z",
+      revision,
+      "--",
+      ...batch
+    ).split("\0"))
+      files.delete(file);
+  }
+  return { files };
+}
+
 // src/publish.ts
 function threshold(input) {
   const levels = ["none", "high", "normal", "low", "all"];
@@ -31996,14 +32087,37 @@ function summarize(reports, title, limit) {
     failed: errors > 0 || findings.some((f) => f.priority <= limit)
   };
 }
-async function publishCheck(result, title) {
+async function forCommit(result, sha) {
+  if (!sha || !result.annotations.length) return result;
+  let annotations = [];
+  let reason;
+  try {
+    const paths = new Set(result.annotations.map((a) => a.path));
+    const verified = await matchingFiles(sha, paths, getInput("token"));
+    annotations = result.annotations.filter((a) => verified.files.has(a.path));
+    reason = verified.reason ?? "The files differ from the target commit or are untracked.";
+  } catch {
+    reason = "Git could not verify the checked-out files.";
+  }
+  const skipped = result.annotations.length - annotations.length;
+  if (!skipped) return result;
+  const note = `Skipped ${quantity(skipped, "annotation")}. ${reason} The summary uses the analyzed checkout.`;
+  notice(note);
+  return {
+    ...result,
+    annotations,
+    overview: result.overview + "\n\n" + note,
+    summary: result.summary + "\n" + note + "\n"
+  };
+}
+async function publishCheck(result, title, sha) {
   const { annotations, outputs, failed } = result;
   const api = getOctokit(getInput("token", { required: true })).rest.checks;
   const repo = context2.repo;
   const { data } = await api.create({
     ...repo,
     name: getInput("name") || "spotbugs",
-    head_sha: context2.sha,
+    head_sha: sha,
     status: "in_progress"
   });
   const run = { ...repo, check_run_id: data.id };
@@ -32031,14 +32145,16 @@ async function publishCheck(result, title) {
     throw error2;
   }
 }
-async function publish(result, title) {
+async function publish(report, title) {
+  const sha = context2.payload.pull_request?.head?.sha ?? context2.sha;
+  const result = await forCommit(report, sha);
   const { outputs, summary: summary2, annotations, failed } = result;
   for (const [k, v] of Object.entries(outputs)) setOutput(k, v);
   if (process.env.GITHUB_STEP_SUMMARY)
     await summary.addRaw(summary2).write();
   info(JSON.stringify(outputs));
   if (getBooleanInput("checks")) {
-    await publishCheck(result, title);
+    await publishCheck(result, title, sha);
   } else {
     for (const a of annotations)
       warning(a.message, {

@@ -11,10 +11,10 @@ inputs:
     description: Report heading
     default: SpotBugs
   checks:
-    description: Create a separate check run for GITHUB_SHA (requires write access to checks)
+    description: Create a check run on the PR head or event commit (requires checks write access)
     default: 'false'
   token:
-    description: Token used only with checks enabled
+    description: Token for shallow PR source verification and optional check runs
     default: ${{ github.token }}
   fail-on:
     description: Minimum priority that fails the step (high, normal, low, all or none)
