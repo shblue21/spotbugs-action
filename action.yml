@@ -1,5 +1,8 @@
 name: SpotBugs report
 description: Publish SpotBugs XML reports in the job summary and annotate source lines
+branding:
+  icon: check-circle
+  color: blue
 inputs:
   path:
     description: XML report paths or glob patterns, one per line
